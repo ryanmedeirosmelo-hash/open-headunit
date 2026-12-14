@@ -139,7 +139,9 @@ import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.LocalHotspotPo
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.NamedPhonePolicy
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.ExternalBtTransportPolicy
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.ModuleRearmPolicy
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.AaPairingRecordBeacon
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.NativeAaHandshakeManager
+import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.PairingRecordPolicy
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.NativeStrategy
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.ProjectionQrSnapshot
 import com.andrerinas.openheadunit.connection.wifi.modes.nativeaa.SessionEndGroupPolicy
@@ -2852,6 +2854,43 @@ class AapService : Service() {
             ContextCompat.RECEIVER_EXPORTED
         )
         AppLog.i("Registered Bluetooth auto-disconnect receiver")
+
+        // A phone pairing while the native listener is down caches this unit without its Android
+        // Auto record and never offers wireless to it. See PairingRecordPolicy.
+        ContextCompat.registerReceiver(
+            this, pairingRecordReceiver,
+            IntentFilter().apply {
+                addAction(android.bluetooth.BluetoothAdapter.ACTION_SCAN_MODE_CHANGED)
+                addAction(android.bluetooth.BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+    }
+
+    /** Opens the pairing window that keeps the Android Auto record published while a phone bonds. */
+    private val pairingRecordReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val (signal, what) = when (intent.action) {
+                android.bluetooth.BluetoothAdapter.ACTION_SCAN_MODE_CHANGED -> {
+                    val mode = intent.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_SCAN_MODE, -1)
+                    if (mode == android.bluetooth.BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE) {
+                        PairingRecordPolicy.Signal.DISCOVERABLE to "this unit became discoverable"
+                    } else {
+                        PairingRecordPolicy.Signal.OTHER to ""
+                    }
+                }
+                android.bluetooth.BluetoothDevice.ACTION_BOND_STATE_CHANGED ->
+                    when (intent.getIntExtra(android.bluetooth.BluetoothDevice.EXTRA_BOND_STATE, -1)) {
+                        android.bluetooth.BluetoothDevice.BOND_BONDING ->
+                            PairingRecordPolicy.Signal.BONDING to "a device started pairing"
+                        android.bluetooth.BluetoothDevice.BOND_BONDED ->
+                            PairingRecordPolicy.Signal.BONDED to "a device finished pairing"
+                        else -> PairingRecordPolicy.Signal.OTHER to ""
+                    }
+                else -> return
+            }
+            AaPairingRecordBeacon.onPairingSignal(this@AapService, signal, what)
+        }
     }
 
     /**
@@ -3931,6 +3970,8 @@ class AapService : Service() {
             try { unregisterReceiver(legacyWifiJoinReceiver) } catch (_: Exception) {}
         }
         try { unregisterReceiver(btAutoDisconnectReceiver) } catch (_: Exception) {}
+        try { unregisterReceiver(pairingRecordReceiver) } catch (_: Exception) {}
+        AaPairingRecordBeacon.shutdown()
         cancelAllBtAutoDisconnects()
         pendingStandDown = null
         pendingStandDownLabel = null

@@ -1312,6 +1312,10 @@ class NativeAaHandshakeManager(
         localRadioName = try { adapter.name ?: "?" } catch (e: Exception) { "?" }
         AppLog.i("NativeAA: Starting Bluetooth Handshake Servers (primary radio [$localRadioName])...")
 
+        // The pairing beacon may be holding these same records for a phone pairing while the mode
+        // was down. It lets go synchronously here, so the two never publish one UUID together.
+        AaPairingRecordBeacon.yieldToNativeListener()
+
         // Start AA RFCOMM Server
         launchAaAcceptLoop(adapter, localRadioName)
 
@@ -5068,6 +5072,9 @@ class NativeAaHandshakeManager(
         }
         aaServerSocket = null
         hfpServerSocket = null
+        // A phone pairing while the mode is down must still find the Android Auto record, or it
+        // caches this unit as an ordinary Bluetooth device. See PairingRecordPolicy.
+        AaPairingRecordBeacon.nativeListenerStopped(context)
         credentialStore.withdraw()
         pokeJob?.cancel()
         pokeJob = null
