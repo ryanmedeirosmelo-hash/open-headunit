@@ -104,7 +104,13 @@ object LocaleHelper {
         val locale = stringToLocale(localeString) ?: return context
         Locale.setDefault(locale)
 
-        val config = Configuration(context.resources.configuration)
+        // A delta carrying only the locale, never a copy of the whole configuration. The context
+        // made below keeps its configuration as an override on top of the activity's own, so a full
+        // copy pinned the orientation and screen size of the moment the activity was attached. On a
+        // portrait-native tablet (SM-T290, LineageOS 22.2) the projection launches portrait under a
+        // fixed rotation and turns landscape a moment later; the pinned copy still read portrait,
+        // so the shape check ended every session as "turned PORTRAIT" and the phone looped.
+        val config = Configuration()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             config.setLocale(locale)
             config.setLocales(android.os.LocaleList(locale))
@@ -116,8 +122,12 @@ object LocaleHelper {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
             context.createConfigurationContext(config)
         } else {
+            // API 16 has no override context: the locale is written into the live configuration.
+            val live = Configuration(context.resources.configuration)
             @Suppress("DEPRECATION")
-            context.resources.updateConfiguration(config, context.resources.displayMetrics)
+            live.locale = locale
+            @Suppress("DEPRECATION")
+            context.resources.updateConfiguration(live, context.resources.displayMetrics)
             context
         }
     }

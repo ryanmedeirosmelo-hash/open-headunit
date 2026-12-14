@@ -3452,10 +3452,21 @@ class AapProjectionActivity : SurfaceActivity(), IProjectionView.Callbacks, Vide
     /** Ends a session whose window settled in the other shape, so it lands again drawn in that one. */
     private fun redrawIfTurned() {
         val negotiated = HeadUnitScreenConfig.announcedShape()
-        val window = when (resources.configuration.orientation) {
-            android.content.res.Configuration.ORIENTATION_LANDSCAPE -> ScreenOrientationPolicy.Normalisation.LANDSCAPE
-            android.content.res.Configuration.ORIENTATION_PORTRAIT -> ScreenOrientationPolicy.Normalisation.PORTRAIT
-            else -> null
+        // The laid-out window first: it is what the picture is drawn into. The configuration can
+        // carry a context override that lags the real rotation, and reading it alone ended every
+        // session on a portrait-native tablet whose window was in fact landscape.
+        val decor = this.window?.decorView
+        val laidOutW = decor?.width ?: 0
+        val laidOutH = decor?.height ?: 0
+        val window = when {
+            laidOutW > 0 && laidOutH > 0 && laidOutW != laidOutH ->
+                if (laidOutW > laidOutH) ScreenOrientationPolicy.Normalisation.LANDSCAPE
+                else ScreenOrientationPolicy.Normalisation.PORTRAIT
+            else -> when (resources.configuration.orientation) {
+                android.content.res.Configuration.ORIENTATION_LANDSCAPE -> ScreenOrientationPolicy.Normalisation.LANDSCAPE
+                android.content.res.Configuration.ORIENTATION_PORTRAIT -> ScreenOrientationPolicy.Normalisation.PORTRAIT
+                else -> null
+            }
         }
         val connected = commManager.isConnected
         val ours = HeadUnitScreenConfig.readingDescribesProjection(this)
